@@ -4,8 +4,17 @@
 //! `pathproof`: formal equivalence prover, dead-rule linter, and path tracer
 //! for `.gitignore`, `.dockerignore`, and CI glob rule files.
 
+pub mod dialect;
+pub mod error;
+
+pub use dialect::Dialect;
+pub use error::{PathProofError, Result};
+
 /// Crate version reported by CLI and web workbench diagnostics.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Default maximum DFA state budget before returning [`PathProofError::StateBudgetExceeded`].
+pub const DEFAULT_MAX_STATES: usize = 100_000;
 
 #[cfg(test)]
 mod tests {
