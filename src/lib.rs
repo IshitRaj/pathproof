@@ -6,9 +6,13 @@
 
 pub mod dialect;
 pub mod error;
+pub mod pattern;
 
 pub use dialect::Dialect;
 pub use error::{PathProofError, Result};
+pub use pattern::{
+    Atom, CharClass, CharRange, ParseOptions, Pattern, Rule, RuleSet, SyntaxWarning, WarningKind,
+};
 
 /// Crate version reported by CLI and web workbench diagnostics.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
