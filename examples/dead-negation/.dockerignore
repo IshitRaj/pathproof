@@ -1,0 +1,3 @@
+# Ignore build output while keeping the release manifest
+dist/
+!dist/manifest.json

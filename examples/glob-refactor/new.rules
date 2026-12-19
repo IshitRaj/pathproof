@@ -1,0 +1,2 @@
+# CI path filter after globstar refactor
+src/**/mod.rs

@@ -6,6 +6,7 @@
 
 pub mod analysis;
 pub mod automata;
+pub mod cli;
 pub mod dialect;
 pub mod error;
 pub mod pattern;

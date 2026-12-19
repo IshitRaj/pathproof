@@ -1,0 +1,3 @@
+# Local environment secrets and dependencies
+.env
+node_modules/
