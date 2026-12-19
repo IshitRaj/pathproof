@@ -12,3 +12,4 @@ categories = ["command-line-utilities", "development-tools"]
 [dependencies]
 
 [dev-dependencies]
+proptest = "1"
