@@ -12,9 +12,9 @@ pub mod pattern;
 pub mod reference;
 
 pub use analysis::{
-    DEFAULT_WITNESS_LIMIT, DiffOptions, DiffReport, DiffStats, ExplainReport, PrunedAncestor,
-    RuleRef, SetRelation, StepEffect, TraceStep, Verdict, WitnessDetail, compare_rules,
-    explain_path,
+    DEFAULT_WITNESS_LIMIT, DiffOptions, DiffReport, DiffStats, ExplainReport, IssueKind, LintIssue,
+    LintOptions, LintReport, LintStats, PrunedAncestor, RuleRef, SetRelation, Severity, StepEffect,
+    TraceStep, Verdict, WitnessDetail, compare_rules, explain_path, lint_rules,
 };
 pub use automata::{Alphabet, CompiledRuleSet, Dfa, Nfa, compile_ruleset};
 pub use dialect::Dialect;
