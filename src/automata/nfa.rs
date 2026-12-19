@@ -1,4 +1,5 @@
 use crate::automata::alphabet::Alphabet;
+use crate::error::{PathProofError, Result};
 use crate::pattern::{Atom, Pattern};
 
 /// Single state in a Thompson NFA over compressed [`Alphabet`] class IDs.
@@ -10,64 +11,122 @@ pub struct NfaState {
     pub transitions: Vec<(usize, usize)>,
 }
 
-/// Thompson nondeterministic finite automaton over compressed [`Alphabet`] class IDs.
+/// Thompson nondeterministic finite automaton bound to a specific [`Alphabet`].
+///
+/// Storing an [`Alphabet`] handle (cheap `Arc` clone) guarantees that determinization,
+/// subtree concatenation, and matching always interpret class IDs against the exact
+/// byte-to-class mapping used during compilation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Nfa {
     states: Vec<NfaState>,
     start: usize,
     accept: usize,
-    num_classes: usize,
+    alphabet: Alphabet,
+}
+
+/// Appends the canonical 4-state normalized path-universe fragment `U` to `states`,
+/// returning `(seg_start, valid_seg)`.
+///
+/// Accepted paths are canonical normalized relative POSIX paths (`seg ('/' seg)*`) over
+/// `alphabet`, where each segment is non-empty and never equal to `"."` or `".."`:
+/// - `seg_start`: beginning of a segment (non-accepting; `'/'` is forbidden)
+/// - `one_dot`: segment is currently `"."` (non-accepting; `'/'` is forbidden)
+/// - `two_dots`: segment is currently `".."` (non-accepting; `'/'` is forbidden)
+/// - `valid_seg`: segment is valid and non-special (accepting; `'/'` returns to `seg_start`)
+///
+/// Reusing this single fragment across [`Nfa::path_universe`], globstar compilation,
+/// [`Nfa::concat_slash_u`], and [`crate::automata::Dfa::append_slash_u`] guarantees one
+/// consistent definition of `U` across the entire automata engine.
+pub(crate) fn append_path_universe_fragment(
+    states: &mut Vec<NfaState>,
+    alphabet: &Alphabet,
+) -> (usize, usize) {
+    let seg_start = states.len();
+    let one_dot = seg_start + 1;
+    let two_dots = seg_start + 2;
+    let valid_seg = seg_start + 3;
+
+    let dot = alphabet.dot_class();
+    let slash = alphabet.slash_class();
+
+    let mut start_state = NfaState::default();
+    let mut one_dot_state = NfaState::default();
+    let mut two_dots_state = NfaState::default();
+    let mut valid_state = NfaState::default();
+
+    // Track `.` and `..` separately so `/` can never terminate a special dot segment,
+    // while a third `.` (`...`) or any non-dot byte (`.env`, `..config`) promotes to valid.
+    start_state.transitions.push((dot, one_dot));
+    one_dot_state.transitions.push((dot, two_dots));
+    two_dots_state.transitions.push((dot, valid_seg));
+    valid_state.transitions.push((dot, valid_seg));
+
+    for class_id in alphabet.other_segment_classes() {
+        start_state.transitions.push((class_id, valid_seg));
+        one_dot_state.transitions.push((class_id, valid_seg));
+        two_dots_state.transitions.push((class_id, valid_seg));
+        valid_state.transitions.push((class_id, valid_seg));
+    }
+
+    valid_state.transitions.push((slash, seg_start));
+
+    states.push(start_state);
+    states.push(one_dot_state);
+    states.push(two_dots_state);
+    states.push(valid_state);
+
+    (seg_start, valid_seg)
 }
 
 impl Nfa {
-    /// Constructs an NFA accepting the empty language (`∅`).
+    /// Constructs an NFA accepting the empty language (`∅`) bound to `alphabet`.
     #[must_use]
-    pub fn empty(num_classes: usize) -> Self {
+    pub fn empty(alphabet: &Alphabet) -> Self {
         Self {
             states: vec![NfaState::default(), NfaState::default()],
             start: 0,
             accept: 1,
-            num_classes,
+            alphabet: alphabet.clone(),
         }
     }
 
-    /// Constructs an NFA accepting the valid relative POSIX path universe `U = seg ('/' seg)*`,
-    /// where each segment `seg` is one or more non-slash bytes in `alphabet`.
+    /// Constructs an NFA accepting the canonical normalized relative POSIX path universe `U`
+    /// over `alphabet` (rejecting empty segments, leading/trailing `/`, `.`, and `..`).
     #[must_use]
     pub fn path_universe(alphabet: &Alphabet) -> Self {
-        let mut nfa = Self {
-            states: Vec::with_capacity(2),
-            start: 0,
-            accept: 0,
-            num_classes: alphabet.num_classes(),
-        };
-        let (entry, in_seg) = nfa.build_path_universe_fragment(alphabet);
-        nfa.start = entry;
-        nfa.accept = in_seg;
-        nfa
+        let mut states = Vec::with_capacity(4);
+        let (seg_start, valid_seg) = append_path_universe_fragment(&mut states, alphabet);
+        Self {
+            states,
+            start: seg_start,
+            accept: valid_seg,
+            alphabet: alphabet.clone(),
+        }
     }
 
-    /// Compiles a parsed [`Pattern`] (anchored or unanchored) into a Thompson NFA.
+    /// Compiles a parsed [`Pattern`] (anchored or unanchored) into a Thompson NFA over `alphabet`.
     ///
-    /// On all valid normalized relative paths in `U`, the resulting language agrees exactly
-    /// with [`crate::reference::pattern_matches`].
-    #[must_use]
-    pub fn from_pattern(pattern: &Pattern, alphabet: &Alphabet) -> Self {
+    /// Validates first that every literal and character-class predicate in `pattern` lies within
+    /// the supported printable ASCII proof domain and is represented exactly (without byte
+    /// aliasing) in `alphabet`.
+    pub fn from_pattern(pattern: &Pattern, alphabet: &Alphabet) -> Result<Self> {
+        alphabet.validate_pattern(pattern)?;
+
         if pattern.is_empty() {
-            return Self::empty(alphabet.num_classes());
+            return Ok(Self::empty(alphabet));
         }
 
         let mut nfa = Self {
             states: Vec::new(),
             start: 0,
             accept: 0,
-            num_classes: alphabet.num_classes(),
+            alphabet: alphabet.clone(),
         };
 
         let start = nfa.add_state();
         let mut cur_end = start;
 
-        // Unanchored patterns match at the root or after any `(seg '/')+` directory prefix.
+        // Unanchored patterns match at the root or after any `(valid_seg '/')+` directory prefix.
         let needs_unanchored_prefix = !pattern.anchored
             && !matches!(pattern.atoms.first(), Some(Atom::GlobStarPrefix))
             && pattern.atoms.as_slice() != [Atom::GlobStarTail];
@@ -86,19 +145,32 @@ impl Nfa {
 
         nfa.start = start;
         nfa.accept = cur_end;
-        nfa
+        Ok(nfa)
     }
 
-    /// Returns a new NFA accepting `L(self) · "/" · U`, matching every path strictly
+    /// Returns a new NFA accepting `L(self) · "/" · U`, matching every canonical path strictly
     /// underneath a directory matched by `self`.
-    #[must_use]
-    pub fn concat_slash_u(&self, alphabet: &Alphabet) -> Self {
+    ///
+    /// Returns [`PathProofError::InvalidInput`] if `alphabet` is incompatible with `self.alphabet()`.
+    pub fn concat_slash_u(&self, alphabet: &Alphabet) -> Result<Self> {
+        if !self.alphabet.is_compatible_with(alphabet) {
+            return Err(PathProofError::InvalidInput(
+                "cannot concatenate subtree using an incompatible alphabet".into(),
+            ));
+        }
+
         let mut combined = self.clone();
         let old_accept = combined.accept;
-        let (u_start, u_accept) = combined.build_path_universe_fragment(alphabet);
+        let (u_start, u_accept) = append_path_universe_fragment(&mut combined.states, alphabet);
         combined.add_transition(old_accept, alphabet.slash_class(), u_start);
         combined.accept = u_accept;
-        combined
+        Ok(combined)
+    }
+
+    /// Alphabet this NFA was compiled over.
+    #[must_use]
+    pub fn alphabet(&self) -> &Alphabet {
+        &self.alphabet
     }
 
     /// Start state index.
@@ -121,8 +193,8 @@ impl Nfa {
 
     /// Number of alphabet equivalence classes this NFA was built over.
     #[must_use]
-    pub const fn num_classes(&self) -> usize {
-        self.num_classes
+    pub fn num_classes(&self) -> usize {
+        self.alphabet.num_classes()
     }
 
     /// Read-only view of all NFA states indexed by state ID.
@@ -167,16 +239,18 @@ impl Nfa {
         closure
     }
 
-    /// Simulates this NFA directly over `path` using `alphabet`.
+    /// Simulates this NFA directly over `path` using the NFA's own [`Alphabet`].
     ///
-    /// Returns `false` if `path` contains any byte outside the valid ASCII path range.
+    /// Returns `false` immediately if `path` contains any byte outside this NFA's supported
+    /// printable ASCII domain (including control characters, non-ASCII UTF-8 bytes, or `' '`
+    /// when `!self.alphabet().allows_space()`).
     #[must_use]
-    pub fn matches(&self, path: &str, alphabet: &Alphabet) -> bool {
+    pub fn matches(&self, path: &str) -> bool {
         let mut current = self.epsilon_closure(&[self.start]);
         let mut next_seeds = Vec::new();
 
         for &byte in path.as_bytes() {
-            let Some(class_id) = alphabet.class_of(byte) else {
+            let Some(class_id) = self.alphabet.class_of(byte) else {
                 return false;
             };
 
@@ -199,6 +273,17 @@ impl Nfa {
         }
 
         current.contains(&self.accept)
+    }
+
+    /// Simulates this NFA over `path` after verifying that `alphabet` is compatible with
+    /// `self.alphabet()`, returning [`PathProofError::InvalidInput`] on mismatch.
+    pub fn matches_with_alphabet(&self, alphabet: &Alphabet, path: &str) -> Result<bool> {
+        if !self.alphabet.is_compatible_with(alphabet) {
+            return Err(PathProofError::InvalidInput(
+                "cannot match NFA using an incompatible alphabet".into(),
+            ));
+        }
+        Ok(self.matches(path))
     }
 
     fn add_state(&mut self) -> usize {
@@ -259,32 +344,14 @@ impl Nfa {
                 (start, end)
             }
             Atom::GlobStarPrefix => self.build_globstar_prefix_fragment(alphabet),
-            Atom::GlobStarTail => self.build_path_universe_fragment(alphabet),
+            Atom::GlobStarTail => append_path_universe_fragment(&mut self.states, alphabet),
         }
     }
 
-    /// Fragment for `([^/]+ '/')*`: zero or more non-empty directory segments ending in `'/'`.
+    /// Fragment for `(valid_seg '/')*`: zero or more normalized directory segments ending in `'/'`.
     fn build_globstar_prefix_fragment(&mut self, alphabet: &Alphabet) -> (usize, usize) {
-        let entry = self.add_state();
-        let in_seg = self.add_state();
-        for class_id in alphabet.non_slash_classes() {
-            self.add_transition(entry, class_id, in_seg);
-            self.add_transition(in_seg, class_id, in_seg);
-        }
-        self.add_transition(in_seg, alphabet.slash_class(), entry);
-        (entry, entry)
-    }
-
-    /// Fragment for `[^/]+ ('/' [^/]+)*`: any non-empty valid relative path suffix `U`.
-    fn build_path_universe_fragment(&mut self, alphabet: &Alphabet) -> (usize, usize) {
-        let entry = self.add_state();
-        let in_seg = self.add_state();
-        for class_id in alphabet.non_slash_classes() {
-            self.add_transition(entry, class_id, in_seg);
-            self.add_transition(in_seg, class_id, in_seg);
-        }
-        self.add_transition(in_seg, alphabet.slash_class(), entry);
-        (entry, in_seg)
+        let (seg_start, _valid_seg) = append_path_universe_fragment(&mut self.states, alphabet);
+        (seg_start, seg_start)
     }
 }
 
@@ -292,33 +359,75 @@ impl Nfa {
 mod tests {
     use crate::automata::alphabet::Alphabet;
     use crate::dialect::Dialect;
+    use crate::error::PathProofError;
     use crate::pattern::{ParseOptions, RuleSet};
     use crate::reference::{ancestors, pattern_matches};
 
     use super::Nfa;
 
-    fn parse(input: &str, dialect: Dialect) -> RuleSet {
-        match RuleSet::parse(input, dialect, ParseOptions::default()) {
-            Ok(rs) => rs,
-            Err(err) => panic!("parse failed: {err}"),
+    fn must_ok<T, E: std::fmt::Display>(res: std::result::Result<T, E>) -> T {
+        match res {
+            Ok(val) => val,
+            Err(err) => panic!("unexpected error: {err}"),
         }
     }
 
+    fn parse(input: &str, dialect: Dialect) -> RuleSet {
+        must_ok(RuleSet::parse(input, dialect, ParseOptions::default()))
+    }
+
     #[test]
-    fn path_universe_accepts_only_valid_relative_posix_paths() {
+    fn path_universe_accepts_only_canonical_normalized_relative_paths() {
         let rules = parse(".env\n", Dialect::GitIgnore);
         let alpha = Alphabet::from_rulesets(&[&rules]);
         let universe = Nfa::path_universe(&alpha);
 
-        for valid in ["a", ".env", "a/b", "src/automata/nfa.rs", "foo bar/baz"] {
-            assert!(universe.matches(valid, &alpha), "should accept '{valid}'");
+        for valid in [
+            "a",
+            ".env",
+            ".gitignore",
+            "...",
+            "..config",
+            "a.b",
+            "a..b",
+            "a/.env",
+            "src/mod.rs",
+            "src/.../mod.rs",
+            "src/.hidden/file.txt",
+        ] {
+            assert!(universe.matches(valid), "should accept '{valid}'");
         }
-        for invalid in ["", "/", "/a", "a/", "a//b", "a/b/", "bad\0path", "café"] {
-            assert!(
-                !universe.matches(invalid, &alpha),
-                "should reject '{invalid}'"
-            );
+        for invalid in [
+            "",
+            "/",
+            "/a",
+            "a/",
+            "a//b",
+            "a/b/",
+            ".",
+            "..",
+            "a/.",
+            "a/..",
+            "./a",
+            "../a",
+            "a/./b",
+            "a/../b",
+            "a/b/../c",
+            "foo bar/baz",
+            "bad\0path",
+            "café",
+            "résumé.txt",
+            "src/文件.rs",
+        ] {
+            assert!(!universe.matches(invalid), "should reject '{invalid}'");
         }
+
+        // When a rule explicitly references space, space becomes valid inside path_universe.
+        let space_rules = parse("foo\\ \n", Dialect::Glob);
+        let space_alpha = Alphabet::from_rulesets(&[&space_rules]);
+        let space_universe = Nfa::path_universe(&space_alpha);
+        assert!(space_universe.matches("foo bar/baz"));
+        assert!(!space_universe.matches("foo/../bar"));
     }
 
     #[test]
@@ -380,11 +489,15 @@ mod tests {
             let rs = parse(rule_text, dialect);
             let alpha = Alphabet::from_rulesets(&[&rs]);
             let pattern = &rs.rules[0].pattern;
-            let nfa = Nfa::from_pattern(pattern, &alpha);
+            let nfa = must_ok(Nfa::from_pattern(pattern, &alpha));
 
             for path in paths {
+                if path.contains(' ') && !alpha.allows_space() {
+                    assert!(!nfa.matches(path));
+                    continue;
+                }
                 let expected = pattern_matches(pattern, path, dialect);
-                let actual = nfa.matches(path, &alpha);
+                let actual = nfa.matches(path);
                 assert_eq!(
                     actual, expected,
                     "mismatch for dialect={dialect} pattern='{rule_text}' path='{path}'"
@@ -394,20 +507,25 @@ mod tests {
     }
 
     #[test]
-    fn concat_slash_u_matches_strict_directory_subtrees() {
+    fn concat_slash_u_matches_strict_normalized_directory_subtrees() {
         let git_rules = parse("dist/\n", Dialect::GitIgnore);
         let docker_rules = parse("dist/\n", Dialect::DockerIgnore);
         let alpha = Alphabet::from_rulesets(&[&git_rules, &docker_rules]);
 
-        let git_subtree =
-            Nfa::from_pattern(&git_rules.rules[0].pattern, &alpha).concat_slash_u(&alpha);
-        let docker_subtree =
-            Nfa::from_pattern(&docker_rules.rules[0].pattern, &alpha).concat_slash_u(&alpha);
+        let git_subtree = must_ok(
+            must_ok(Nfa::from_pattern(&git_rules.rules[0].pattern, &alpha)).concat_slash_u(&alpha),
+        );
+        let docker_subtree = must_ok(
+            must_ok(Nfa::from_pattern(&docker_rules.rules[0].pattern, &alpha))
+                .concat_slash_u(&alpha),
+        );
 
         let paths = [
             "dist",
             "dist/a",
             "dist/a/b.js",
+            "dist/.env",
+            "dist/.../a",
             "pkg/dist",
             "pkg/dist/bundle.js",
             "dist2/a",
@@ -418,7 +536,7 @@ mod tests {
             let expected_git = ancestors(path)
                 .any(|dir| pattern_matches(&git_rules.rules[0].pattern, dir, Dialect::GitIgnore));
             assert_eq!(
-                git_subtree.matches(path, &alpha),
+                git_subtree.matches(path),
                 expected_git,
                 "git subtree mismatch for '{path}'"
             );
@@ -427,21 +545,44 @@ mod tests {
                 pattern_matches(&docker_rules.rules[0].pattern, dir, Dialect::DockerIgnore)
             });
             assert_eq!(
-                docker_subtree.matches(path, &alpha),
+                docker_subtree.matches(path),
                 expected_docker,
                 "docker subtree mismatch for '{path}'"
             );
         }
+
+        // Unnormalized dot segments underneath a matched directory must be rejected.
+        for bad in ["dist/.", "dist/..", "dist/a/./b", "dist/a/../b"] {
+            assert!(!git_subtree.matches(bad), "should reject '{bad}'");
+            assert!(!docker_subtree.matches(bad), "should reject '{bad}'");
+        }
     }
 
     #[test]
-    fn non_ascii_literal_never_panics_or_misclassifies() {
-        let rs = parse("café\n", Dialect::Glob);
-        let alpha = Alphabet::from_rulesets(&[&rs]);
-        let nfa = Nfa::from_pattern(&rs.rules[0].pattern, &alpha);
+    fn rejects_non_ascii_rule_literals_and_incompatible_alphabets() {
+        let non_ascii = parse("café\n", Dialect::Glob);
+        let alpha = Alphabet::from_rulesets(&[&non_ascii]);
+        assert!(matches!(
+            Nfa::from_pattern(&non_ascii.rules[0].pattern, &alpha),
+            Err(PathProofError::InvalidInput(_))
+        ));
 
-        assert!(!nfa.matches("cafe", &alpha));
-        assert!(!nfa.matches("café", &alpha));
-        assert!(!nfa.matches("caf\0", &alpha));
+        let a_rs = parse("a\n", Dialect::Glob);
+        let b_rs = parse("b\n", Dialect::Glob);
+        let alpha_a = Alphabet::from_rulesets(&[&a_rs]);
+        let alpha_b = Alphabet::from_rulesets(&[&b_rs]);
+        assert_eq!(alpha_a.num_classes(), alpha_b.num_classes());
+
+        let nfa_a = must_ok(Nfa::from_pattern(&a_rs.rules[0].pattern, &alpha_a));
+        assert!(matches!(
+            nfa_a.matches_with_alphabet(&alpha_b, "a"),
+            Err(PathProofError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            nfa_a.concat_slash_u(&alpha_b),
+            Err(PathProofError::InvalidInput(_))
+        ));
+        assert!(!nfa_a.matches("café"));
+        assert!(!nfa_a.matches("a\0"));
     }
 }

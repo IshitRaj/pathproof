@@ -2,16 +2,42 @@ use crate::dialect::Dialect;
 use crate::error::{PathProofError, Result};
 use crate::pattern::{Atom, Pattern, Rule, RuleSet};
 
-/// Validates and normalizes a relative POSIX file path into the path universe `U`.
+/// Validates and normalizes a user-supplied relative POSIX file path into the printable
+/// ASCII path domain (`0x20..=0x7E`).
 ///
-/// Leading `./` prefixes are stripped. Rejects empty paths, leading/trailing `/`,
-/// empty segments (`//`), `.` / `..` segments, and ASCII control characters
-/// (including NUL, `\r`, and `\n`).
+/// **User-input normalization vs. canonical automata paths:**
+/// This boundary convenience function strips leading `./` prefixes (e.g. `./src/mod.rs`
+/// becomes `src/mod.rs`). The compiled automata path universe `U` operates strictly on
+/// canonical normalized paths and therefore rejects `./` directly.
+///
+/// Rejects empty paths, leading/trailing `/`, empty segments (`//`), `.` / `..` segments,
+/// ASCII control characters (`< 0x20` and `0x7F`), and non-ASCII UTF-8 bytes (`>= 0x80`).
 pub fn validate_relative_path(raw: &str) -> Result<String> {
-    if raw.bytes().any(|b| b < 0x20 || b == 0x7F) {
-        return Err(PathProofError::InvalidInput(
-            "path contains control characters (NUL, CR, LF, etc.)".into(),
-        ));
+    validate_relative_path_with_space(raw, true)
+}
+
+/// Validates and normalizes a relative POSIX file path with explicit control over whether
+/// ASCII space (`0x20`) is permitted in the path domain.
+///
+/// Pass `allow_space = alphabet.allows_space()` when validating paths against a specific
+/// shared comparison alphabet per SPEC §3.2 (`0x21..=0x7E`, plus `' '` when referenced).
+pub fn validate_relative_path_with_space(raw: &str, allow_space: bool) -> Result<String> {
+    for byte in raw.bytes() {
+        if byte < 0x20 || byte == 0x7F {
+            return Err(PathProofError::InvalidInput(
+                "path contains control characters (NUL, CR, LF, DEL, etc.)".into(),
+            ));
+        }
+        if byte >= 0x80 {
+            return Err(PathProofError::InvalidInput(format!(
+                "path '{raw}' contains unsupported non-ASCII characters; only printable ASCII paths are supported"
+            )));
+        }
+        if !allow_space && byte == b' ' {
+            return Err(PathProofError::InvalidInput(format!(
+                "path '{raw}' contains space ' ', which is outside the active non-space ASCII domain"
+            )));
+        }
     }
 
     let mut normalized = raw;
@@ -53,13 +79,14 @@ pub fn ancestors(path: &str) -> impl Iterator<Item = &str> {
     path.match_indices('/').map(|(idx, _)| &path[..idx])
 }
 
-/// Returns `true` if `pattern` matches the normalized relative `path`.
+/// Returns `true` if `pattern` matches the normalized relative printable-ASCII `path`.
 ///
 /// Uses memoized dynamic programming over `(atom_idx, byte_idx)` so matching runs
 /// in bounded `O(pattern_len * path_len)` time even on adversarial wildcard patterns.
+/// Returns `false` if `path` contains control or non-ASCII bytes.
 #[must_use]
 pub fn pattern_matches(pattern: &Pattern, path: &str, _dialect: Dialect) -> bool {
-    if pattern.is_empty() || path.is_empty() {
+    if pattern.is_empty() || path.is_empty() || !is_printable_ascii(path.as_bytes()) {
         return false;
     }
 
@@ -118,9 +145,15 @@ pub fn is_dir_excluded_git(rules: &RuleSet, dir: &str) -> bool {
     excluded
 }
 
-/// Evaluates whether a normalized relative regular file `path` is excluded by `rules`.
+/// Evaluates whether a normalized relative printable-ASCII regular file `path` is excluded
+/// by `rules`.
+///
+/// Returns `false` if `path` contains control or non-ASCII bytes.
 #[must_use]
 pub fn is_excluded(rules: &RuleSet, path: &str) -> bool {
+    if !is_printable_ascii(path.as_bytes()) {
+        return false;
+    }
     match rules.dialect {
         Dialect::GitIgnore => {
             if ancestors(path).any(|dir| is_dir_excluded_git(rules, dir)) {
@@ -224,11 +257,15 @@ fn match_rec(
     matched
 }
 
+fn is_printable_ascii(bytes: &[u8]) -> bool {
+    bytes.iter().all(|&b| (0x20..=0x7E).contains(&b))
+}
+
 fn is_valid_non_empty_suffix(slice: &[u8]) -> bool {
     !slice.is_empty()
-        && slice[0] != b'/'
-        && slice[slice.len() - 1] != b'/'
-        && !slice.windows(2).any(|w| w == b"//")
+        && slice
+            .split(|&b| b == b'/')
+            .all(|seg| !seg.is_empty() && seg != b"." && seg != b"..")
 }
 
 #[cfg(test)]
@@ -236,7 +273,9 @@ mod tests {
     use crate::dialect::Dialect;
     use crate::pattern::{ParseOptions, RuleSet};
 
-    use super::{eval_path, is_excluded, validate_relative_path};
+    use super::{
+        eval_path, is_excluded, validate_relative_path, validate_relative_path_with_space,
+    };
 
     fn parse(input: &str, dialect: Dialect) -> RuleSet {
         match RuleSet::parse(input, dialect, ParseOptions::default()) {
@@ -255,14 +294,69 @@ mod tests {
             validate_relative_path("././a/.env").ok().as_deref(),
             Some("a/.env")
         );
-        assert!(validate_relative_path("").is_err());
-        assert!(validate_relative_path("/abs/path").is_err());
-        assert!(validate_relative_path("dir/").is_err());
-        assert!(validate_relative_path("a//b").is_err());
-        assert!(validate_relative_path("a/../b").is_err());
-        assert!(validate_relative_path("a/./b").is_err());
-        assert!(validate_relative_path("bad\npath").is_err());
-        assert!(validate_relative_path("bad\0path").is_err());
+        for valid in [
+            "a",
+            ".env",
+            ".gitignore",
+            "...",
+            "..config",
+            "a.b",
+            "a..b",
+            "src/.../mod.rs",
+            "src/.hidden/file.txt",
+            "foo bar/baz.txt",
+        ] {
+            assert_eq!(
+                validate_relative_path(valid).ok().as_deref(),
+                Some(valid),
+                "should accept valid path '{valid}'"
+            );
+        }
+
+        for invalid in [
+            "",
+            "/",
+            "/abs/path",
+            "dir/",
+            "a//b",
+            ".",
+            "..",
+            "a/.",
+            "a/..",
+            "../a",
+            "a/./b",
+            "a/../b",
+            "a/b/../c",
+            "bad\npath",
+            "bad\0path",
+            "bad\x7fpath",
+            "café",
+            "résumé.txt",
+            "src/文件.rs",
+        ] {
+            assert!(
+                validate_relative_path(invalid).is_err(),
+                "should reject invalid path '{invalid}'"
+            );
+        }
+
+        // Space policy check for non-space vs space-enabled comparison alphabets.
+        assert!(validate_relative_path_with_space("foo bar", true).is_ok());
+        assert!(validate_relative_path_with_space("foo bar", false).is_err());
+
+        // Public eval_path rejects non-ASCII and control paths with typed errors.
+        let wildcard = parse("**\n", Dialect::Glob);
+        for unsupported in [
+            "café",
+            "résumé.txt",
+            "src/文件.rs",
+            "a\0b",
+            "a\x01b",
+            "a\x7fb",
+        ] {
+            assert!(eval_path(&wildcard, unsupported).is_err());
+            assert!(!is_excluded(&wildcard, unsupported));
+        }
     }
 
     #[test]
