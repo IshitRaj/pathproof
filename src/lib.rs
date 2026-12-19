@@ -4,6 +4,7 @@
 //! `pathproof`: formal equivalence prover, dead-rule linter, and path tracer
 //! for `.gitignore`, `.dockerignore`, and CI glob rule files.
 
+pub mod automata;
 pub mod dialect;
 pub mod error;
 pub mod pattern;
