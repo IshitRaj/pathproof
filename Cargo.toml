@@ -10,6 +10,7 @@ keywords = ["gitignore", "dockerignore", "glob", "automata", "dfa"]
 categories = ["command-line-utilities", "development-tools"]
 
 [dependencies]
+serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
 proptest = "1"

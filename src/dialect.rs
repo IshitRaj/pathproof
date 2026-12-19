@@ -2,10 +2,13 @@ use std::fmt;
 use std::path::Path;
 use std::str::FromStr;
 
+use serde::{Deserialize, Serialize};
+
 use crate::error::PathProofError;
 
 /// Rule-file dialect governing anchoring, negation, and directory pruning semantics.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Dialect {
     /// Git-style ignore semantics (`.gitignore`, `.npmignore`, `.eslintignore`, `.prettierignore`).
     GitIgnore,

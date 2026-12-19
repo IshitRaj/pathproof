@@ -4,12 +4,18 @@
 //! `pathproof`: formal equivalence prover, dead-rule linter, and path tracer
 //! for `.gitignore`, `.dockerignore`, and CI glob rule files.
 
+pub mod analysis;
 pub mod automata;
 pub mod dialect;
 pub mod error;
 pub mod pattern;
 pub mod reference;
 
+pub use analysis::{
+    DEFAULT_WITNESS_LIMIT, DiffOptions, DiffReport, DiffStats, ExplainReport, PrunedAncestor,
+    RuleRef, SetRelation, StepEffect, TraceStep, Verdict, WitnessDetail, compare_rules,
+    explain_path,
+};
 pub use automata::{Alphabet, CompiledRuleSet, Dfa, Nfa, compile_ruleset};
 pub use dialect::Dialect;
 pub use error::{PathProofError, Result};
