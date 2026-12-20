@@ -5,9 +5,11 @@ edition = "2024"
 rust-version = "1.85"
 description = "Formal equivalence prover, dead-rule linter, and path tracer for .gitignore, .dockerignore, and glob rules"
 license = "MIT"
+repository = "https://github.com/IshitRaj/pathproof"
 readme = "README.md"
 keywords = ["gitignore", "dockerignore", "glob", "automata", "dfa"]
 categories = ["command-line-utilities", "development-tools"]
+exclude = [".local/"]
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }

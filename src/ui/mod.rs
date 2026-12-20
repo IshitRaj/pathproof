@@ -695,6 +695,9 @@ fn error_response(err: HttpError) -> Response<std::io::Cursor<Vec<u8>>> {
     if let Some(allow) = err.allow {
         add_header(&mut response, "Allow", allow);
     }
+    if err.status == 413 {
+        add_header(&mut response, "Connection", "close");
+    }
     response
 }
 

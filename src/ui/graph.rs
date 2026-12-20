@@ -68,6 +68,9 @@ pub struct DfaGraph {
 
 /// Compiles a single [`RuleSet`] under `max_states` and exports its effective excluded-file
 /// automaton as a bounded [`DfaGraph`].
+///
+/// `max_nodes` is clamped to [`MAX_GRAPH_NODES`] (35) per SPEC §7 so exported graphs always
+/// stay compact for SVG rendering.
 pub fn export_ruleset_graph(
     rules: &RuleSet,
     max_states: usize,
@@ -83,12 +86,14 @@ pub fn export_ruleset_graph(
 }
 
 /// Exports the trimmed (reachable and co-reachable) subgraph of `dfa` over `alphabet`,
-/// capped at `max_nodes` states with shortest-witness nodes and edges highlighted.
+/// capped at `max_nodes.min(MAX_GRAPH_NODES)` states with shortest-witness nodes and edges
+/// highlighted.
 ///
 /// Guarantees deterministic node IDs, deterministic `(from, to)` edge ordering, and
 /// human-readable transition labels built from `alphabet`'s equivalence classes.
 #[must_use]
 pub fn export_dfa_graph(dfa: &Dfa, alphabet: &Alphabet, max_nodes: usize) -> DfaGraph {
+    let max_nodes = max_nodes.min(MAX_GRAPH_NODES);
     let state_count = dfa.state_count();
     let start = dfa.start();
 
@@ -728,5 +733,23 @@ mod tests {
             err,
             Err(PathProofError::StateBudgetExceeded { limit: 2 })
         ));
+    }
+
+    #[test]
+    fn clamps_requested_max_nodes_to_spec_ceiling() {
+        // 40-char literal creates 41 live states (start + 40 transitions), exceeding MAX_GRAPH_NODES (35).
+        let long_path = "a".repeat(40);
+        let rules = parse(&format!("{long_path}\n"), Dialect::Glob);
+        let alpha = Alphabet::from_rulesets(&[&rules]);
+        let compiled = must_ok(compile_ruleset(&rules, &alpha, DEFAULT_MAX_STATES));
+
+        let direct = export_dfa_graph(&compiled.excluded_files, &alpha, 100);
+        assert!(direct.truncated);
+        assert_eq!(direct.total_live_states, 41);
+        assert_eq!(direct.max_nodes, MAX_GRAPH_NODES);
+        assert_eq!(direct.nodes.len(), MAX_GRAPH_NODES);
+
+        let via_ruleset = must_ok(export_ruleset_graph(&rules, DEFAULT_MAX_STATES, 100));
+        assert_eq!(via_ruleset, direct);
     }
 }

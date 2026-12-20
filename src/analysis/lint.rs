@@ -322,6 +322,7 @@ fn lint_gitignore(
                 rule,
                 rec,
                 &excluded_final,
+                &files,
                 &dirs,
                 alphabet,
                 universe,
@@ -430,6 +431,7 @@ fn classify_git_exclude(
     rule: &Rule,
     rec: &GitRuleRecord,
     excluded_final: &Dfa,
+    files_final: &Dfa,
     dirs_final: &Dfa,
     alphabet: &Alphabet,
     universe: &Dfa,
@@ -487,8 +489,10 @@ fn classify_git_exclude(
         }
     }
 
-    // OverriddenRule: 100% of the files and directories added by this rule are undone in the end.
-    let surviving_files = rec.delta_f.intersection(excluded_final, max_states)?;
+    // OverriddenRule: 100% of the files and directories added to (F, D) by this rule
+    // were undone by later negations (check `files_final`, not `excluded_final`, so an
+    // unrelated pruned directory like `dist/` does not mask an overridden unanchored rule).
+    let surviving_files = rec.delta_f.intersection(files_final, max_states)?;
     let surviving_dirs = rec.delta_d.intersection(dirs_final, max_states)?;
 
     if is_empty(&surviving_files, alphabet) && is_empty(&surviving_dirs, alphabet) {
@@ -872,6 +876,11 @@ mod tests {
             (
                 Dialect::GitIgnore,
                 "*.log\n!app.log\napp.log\n",
+                vec![(2, IssueKind::OverriddenRule)],
+            ),
+            (
+                Dialect::GitIgnore,
+                "dist/\ntemp.bak\n!temp.bak\n",
                 vec![(2, IssueKind::OverriddenRule)],
             ),
         ];
