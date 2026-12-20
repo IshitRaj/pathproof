@@ -6,6 +6,10 @@ Ad-hoc glob testing only checks the few paths you remember to try. `pathproof` c
 
 Single Rust binary · 100% offline · zero `unsafe` · zero `.unwrap()` / `.expect()` in production code.
 
+<br>
+
+> **Code Olympics Winter Championship 2026 · Discipline: Precision** (formal verification & hostile-input resilience)
+
 ---
 
 ## Quick Start
@@ -21,6 +25,14 @@ cargo run -- ui
 ```
 
 Requires Rust 1.85+ (Edition 2024).
+
+## Running the Test Suite
+
+From a clean checkout, run the entire test suite (unit tests, `proptest` differential fuzzing, `git check-ignore` oracle tests, adversarial hostile-input tests, CLI integration tests, and local HTTP workbench tests) with a single command:
+
+```bash
+cargo test
+```
 
 ---
 
@@ -191,6 +203,17 @@ Let $U$ be the valid normalized relative POSIX path universe and $M_i \subseteq 
 - **Path domain**: Canonical normalized relative printable-ASCII POSIX paths (`0x21..=0x7E`, plus `' '` whenever any rule in the comparison explicitly references space). Non-ASCII UTF-8 rules or paths return a typed `InvalidInput` error (exit code `2`) instead of silently approximating bytes.
 - **Single-file scope**: Rules are evaluated as a standalone root ignore file (nested per-directory `.gitignore` hierarchies and symlink dereferencing are out of scope).
 - **Bounded work**: `max_states` caps states created in any single determinization or product pass; HTTP request bodies are capped at 512 KiB; exported SVG graphs are capped at 35 live states with `truncated: true` when larger.
+- **Safety & zero external runtime dependencies**: Crate-level `#![forbid(unsafe_code)]` and `#![deny(clippy::unwrap_used, clippy::expect_used)]` eliminate panic/UB surfaces in production code; the local `pathproof ui` workbench embeds all HTML, CSS, and vanilla JS via `include_str!` for 100% offline execution.
+
+---
+
+## AI Tool Usage
+
+`pathproof` was built using a human-directed, multi-agent workflow rather than hand-writing the engine from scratch:
+
+* **Architecture & Specification:** AI models helped research and design the formal verification approach (alphabet equivalence classes, NFA→DFA compilation, Git vs. Docker semantics, and bounded state budgets) and turn it into a 12-batch specification.
+* **Implementation & Review:** Coding agents implemented the Rust engine, CLI, embedded offline Web UI, and test suite incrementally batch by batch. A separate read-only reviewer agent audited each batch for panics, spec drift, XSS, and edge-case bugs before commits.
+* **Human Role:** I coordinated the workflow, set the constraints (zero `unsafe`/`unwrap`/`expect`, offline-only UI, strict `fmt`/`clippy`/test gates), ran manual CLI and browser testing, and directed the UI/UX redesign to replace the initial generated layout with a cleaner workbench (progressive disclosure, file loading, and witness-focused graph rendering).
 
 ---
 
