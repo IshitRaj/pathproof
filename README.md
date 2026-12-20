@@ -2,6 +2,10 @@
 
 **Formal equivalence prover, dead-rule linter, and path tracer for `.gitignore`, `.dockerignore`, and CI glob rules.**
 
+![Rust](https://img.shields.io/badge/Rust-stable-18181b?style=flat-square)
+![Unsafe](https://img.shields.io/badge/unsafe-forbid-18181b?style=flat-square)
+![License](https://img.shields.io/badge/license-MIT-18181b?style=flat-square)
+
 Ad-hoc glob testing only checks the few paths you remember to try. `pathproof` compiles rule files into deterministic finite automata (DFAs) over the entire space of valid relative POSIX paths, mathematically proves whether two rule sets behave identically across **every possible path** (even across dialects like `.gitignore` vs. `.dockerignore`), and synthesizes the **shortest distinguishing counterexample** when they differ.
 
 Single Rust binary · 100% offline · zero `unsafe` · zero `.unwrap()` / `.expect()` in production code.
