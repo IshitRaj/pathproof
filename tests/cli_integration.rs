@@ -276,9 +276,17 @@ fn missing_file_invalid_utf8_and_invalid_cli_usage_exit_code_2() {
     let bad_flag = run_cli(&["diff", "--unknown-flag"]);
     assert_eq!(bad_flag.status.code(), Some(2));
 
-    let ui_stub = run_cli(&["ui", "--no-open"]);
-    assert_eq!(ui_stub.status.code(), Some(2));
-    assert!(!ui_stub.stderr.is_empty());
+    let ui_missing = run_cli(&[
+        "ui",
+        "/nonexistent/pathproof/missing.gitignore",
+        "--no-open",
+    ]);
+    assert_eq!(ui_missing.status.code(), Some(2));
+    assert!(!ui_missing.stderr.is_empty());
+
+    let ui_both_stdin = run_cli_with_stdin(&["serve", "-", "-", "--no-open"], b".env\n");
+    assert_eq!(ui_both_stdin.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&ui_both_stdin.stderr).contains("stdin"));
 
     let version = run_cli(&["--version"]);
     assert_eq!(version.status.code(), Some(0));

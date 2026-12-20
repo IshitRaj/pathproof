@@ -2,7 +2,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{Command as ProcessCommand, ExitCode, Stdio};
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use serde::Serialize;
@@ -15,6 +15,7 @@ use crate::analysis::{
 use crate::dialect::Dialect;
 use crate::error::{PathProofError, Result};
 use crate::pattern::{ParseOptions, RuleSet};
+use crate::ui::{DEFAULT_PORT, InitialWorkspace, ServerConfig, WorkbenchServer};
 use crate::{DEFAULT_MAX_STATES, VERSION};
 
 /// Top-level command-line interface for `pathproof`.
@@ -37,7 +38,8 @@ enum Command {
     Lint(LintArgs),
     /// Explain step-by-step why a specific relative path is included or excluded.
     Explain(ExplainArgs),
-    /// Launch the embedded local web workbench (implemented in a later release).
+    /// Launch the local loopback HTTP workbench API server.
+    #[command(visible_alias = "serve")]
     Ui(UiArgs),
 }
 
@@ -137,8 +139,8 @@ struct UiArgs {
     /// Dialect override for the initial right rule file.
     #[arg(long, value_enum, ignore_case = true)]
     right_dialect: Option<CliDialect>,
-    /// Local loopback port to bind.
-    #[arg(long, default_value_t = 4173)]
+    /// Local loopback port to bind on 127.0.0.1 (0 picks an ephemeral port).
+    #[arg(long, default_value_t = DEFAULT_PORT)]
     port: u16,
     /// Do not automatically open a browser window.
     #[arg(long)]
@@ -268,17 +270,101 @@ fn run_explain(args: ExplainArgs) -> Result<u8> {
 }
 
 fn run_ui(args: UiArgs) -> Result<u8> {
-    let _ = (
-        args.left,
-        args.right,
-        args.left_dialect,
-        args.right_dialect,
-        args.port,
-        args.no_open,
-    );
-    Err(PathProofError::InvalidInput(
-        "the local web workbench (`pathproof ui`) is not enabled in this build yet".into(),
-    ))
+    let initial = load_initial_workspace(&args)?;
+    let server = WorkbenchServer::bind(ServerConfig {
+        port: args.port,
+        allow_ephemeral_fallback: true,
+        initial,
+    })?;
+
+    let url = server.url();
+    {
+        let mut stdout = io::stdout().lock();
+        writeln!(stdout, "pathproof local workbench listening on {url}")?;
+        stdout.flush()?;
+    }
+
+    if !args.no_open {
+        open_in_browser(&url);
+    }
+
+    server.serve();
+    Ok(0)
+}
+
+fn load_initial_workspace(args: &UiArgs) -> Result<Option<InitialWorkspace>> {
+    if args.left.is_none() && args.right.is_none() {
+        return Ok(None);
+    }
+
+    if let (Some(left), Some(right)) = (&args.left, &args.right) {
+        if is_stdin(left) && is_stdin(right) {
+            return Err(PathProofError::InvalidInput(
+                "cannot read both LEFT and RIGHT from stdin ('-')".into(),
+            ));
+        }
+    }
+
+    let (left, left_dialect, left_label) = match &args.left {
+        Some(path) => (
+            read_input(path)?,
+            resolve_dialect(path, args.left_dialect),
+            Some(display_source(path)),
+        ),
+        None => (
+            String::new(),
+            args.left_dialect
+                .map(Dialect::from)
+                .unwrap_or(Dialect::GitIgnore),
+            None,
+        ),
+    };
+
+    let (right, right_dialect, right_label) = match &args.right {
+        Some(path) => (
+            read_input(path)?,
+            resolve_dialect(path, args.right_dialect),
+            Some(display_source(path)),
+        ),
+        None => (
+            String::new(),
+            args.right_dialect
+                .map(Dialect::from)
+                .unwrap_or(Dialect::DockerIgnore),
+            None,
+        ),
+    };
+
+    Ok(Some(InitialWorkspace {
+        left,
+        right,
+        left_dialect,
+        right_dialect,
+        left_label,
+        right_label,
+    }))
+}
+
+fn open_in_browser(url: &str) {
+    let mut cmd = if cfg!(target_os = "macos") {
+        let mut c = ProcessCommand::new("open");
+        c.arg(url);
+        c
+    } else if cfg!(target_os = "windows") {
+        let mut c = ProcessCommand::new("cmd");
+        c.args(["/C", "start", "", url]);
+        c
+    } else {
+        let mut c = ProcessCommand::new("xdg-open");
+        c.arg(url);
+        c
+    };
+
+    let _ = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
 }
 
 fn resolve_dialect(path: &Path, explicit: Option<CliDialect>) -> Dialect {
@@ -666,6 +752,14 @@ mod tests {
         ]);
         assert!(matches!(
             ui,
+            Ok(Cli {
+                command: Command::Ui(_)
+            })
+        ));
+
+        let serve_alias = Cli::try_parse_from(["pathproof", "serve", "--port", "0", "--no-open"]);
+        assert!(matches!(
+            serve_alias,
             Ok(Cli {
                 command: Command::Ui(_)
             })

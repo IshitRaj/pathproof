@@ -11,6 +11,7 @@ pub mod dialect;
 pub mod error;
 pub mod pattern;
 pub mod reference;
+pub mod ui;
 
 pub use analysis::{
     DEFAULT_WITNESS_LIMIT, DiffOptions, DiffReport, DiffStats, ExplainReport, IssueKind, LintIssue,
@@ -26,6 +27,10 @@ pub use pattern::{
 pub use reference::{
     eval_path, is_excluded, pattern_matches, validate_relative_path,
     validate_relative_path_with_space,
+};
+pub use ui::{
+    DfaGraph, GraphEdge, GraphNode, MAX_GRAPH_NODES, ServerConfig, ServerShutdown, WorkbenchServer,
+    export_dfa_graph, export_ruleset_graph,
 };
 
 /// Crate version reported by CLI and web workbench diagnostics.
