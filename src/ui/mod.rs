@@ -36,27 +36,14 @@ pub const MAX_API_WITNESS_LIMIT: usize = 100;
 /// Upper bound on DFA state budget accepted over the HTTP API.
 pub const MAX_API_STATE_BUDGET: usize = 500_000;
 
-/// Minimal Batch 10 placeholder HTML served on `GET /` (replaced by the embedded workbench in Batch 11).
-const PLACEHOLDER_INDEX_HTML: &str = r#"<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <title>pathproof — Local Workbench API</title>
-</head>
-<body>
-  <h1>pathproof Local Workbench API</h1>
-  <p>JSON API server is running on loopback. Endpoints:</p>
-  <ul>
-    <li><code>GET /api/health</code></li>
-    <li><code>GET /api/presets</code></li>
-    <li><code>POST /api/diff</code></li>
-    <li><code>POST /api/lint</code></li>
-    <li><code>POST /api/explain</code></li>
-    <li><code>POST /api/graph</code></li>
-  </ul>
-</body>
-</html>
-"#;
+/// Embedded offline workbench HTML served on `GET /`.
+const INDEX_HTML: &str = include_str!("index.html");
+
+/// Embedded offline workbench stylesheet served on `GET /styles.css`.
+const STYLES_CSS: &str = include_str!("styles.css");
+
+/// Embedded offline workbench client script served on `GET /app.js`.
+const APP_JS: &str = include_str!("app.js");
 
 /// Configuration for binding the local loopback HTTP workbench server.
 #[derive(Debug, Clone)]
@@ -540,7 +527,15 @@ fn dispatch_request(
 
     match path {
         "/" => match method {
-            Method::Get => html_response(200, PLACEHOLDER_INDEX_HTML),
+            Method::Get => asset_response(200, "text/html; charset=utf-8", INDEX_HTML),
+            _ => error_response(HttpError::method_not_allowed(&method, "GET")),
+        },
+        "/styles.css" => match method {
+            Method::Get => asset_response(200, "text/css; charset=utf-8", STYLES_CSS),
+            _ => error_response(HttpError::method_not_allowed(&method, "GET")),
+        },
+        "/app.js" => match method {
+            Method::Get => asset_response(200, "application/javascript; charset=utf-8", APP_JS),
             _ => error_response(HttpError::method_not_allowed(&method, "GET")),
         },
         "/api/health" => match method {
@@ -646,10 +641,14 @@ fn map_domain_error(err: PathProofError) -> HttpError {
     }
 }
 
-fn html_response(status: u16, html: &str) -> Response<std::io::Cursor<Vec<u8>>> {
+fn asset_response(
+    status: u16,
+    content_type: &str,
+    body: &str,
+) -> Response<std::io::Cursor<Vec<u8>>> {
     let mut response =
-        Response::from_data(html.as_bytes().to_vec()).with_status_code(StatusCode(status));
-    add_header(&mut response, "Content-Type", "text/html; charset=utf-8");
+        Response::from_data(body.as_bytes().to_vec()).with_status_code(StatusCode(status));
+    add_header(&mut response, "Content-Type", content_type);
     add_header(&mut response, "Cache-Control", "no-store");
     add_header(&mut response, "X-Content-Type-Options", "nosniff");
     response
@@ -712,9 +711,48 @@ mod tests {
     use crate::error::PathProofError;
 
     use super::{
-        DiffApiRequest, ExplainApiRequest, GraphApiRequest, LintApiRequest, MAX_GRAPH_NODES,
-        builtin_presets, handle_diff, handle_explain, handle_graph, handle_lint,
+        APP_JS, DiffApiRequest, ExplainApiRequest, GraphApiRequest, INDEX_HTML, LintApiRequest,
+        MAX_GRAPH_NODES, STYLES_CSS, builtin_presets, handle_diff, handle_explain, handle_graph,
+        handle_lint,
     };
+
+    #[test]
+    fn embedded_frontend_assets_are_self_contained_offline_and_xss_safe() {
+        assert!(INDEX_HTML.contains("<!doctype html>"));
+        assert!(INDEX_HTML.contains("/styles.css"));
+        assert!(INDEX_HTML.contains("/app.js"));
+        assert!(INDEX_HTML.contains("id=\"dfa-svg\""));
+        assert!(INDEX_HTML.contains("id=\"preset-buttons\""));
+        assert!(INDEX_HTML.contains("id=\"explain-form\""));
+        assert!(INDEX_HTML.contains("id=\"lint-section\""));
+
+        assert!(!STYLES_CSS.trim().is_empty());
+        assert!(!APP_JS.trim().is_empty());
+
+        for (name, asset) in [
+            ("index.html", INDEX_HTML),
+            ("styles.css", STYLES_CSS),
+            ("app.js", APP_JS),
+        ] {
+            let lower = asset.to_ascii_lowercase();
+            assert!(
+                !lower.contains("http://") && !lower.contains("https://"),
+                "embedded asset {name} must not reference external http(s) URLs"
+            );
+        }
+
+        for forbidden_sink in [
+            "innerHTML",
+            "outerHTML",
+            "insertAdjacentHTML",
+            "document.write",
+        ] {
+            assert!(
+                !APP_JS.contains(forbidden_sink),
+                "app.js must not use DOM XSS sink {forbidden_sink}"
+            );
+        }
+    }
 
     fn must_ok<T, E: std::fmt::Display>(res: std::result::Result<T, E>) -> T {
         match res {

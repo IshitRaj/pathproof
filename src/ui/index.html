@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>pathproof</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="page">
+    <header class="topbar">
+      <div class="topbar-left">
+        <h1 class="wordmark">pathproof</h1>
+        <div class="select-wrap examples-wrap">
+          <label class="select-prefix" for="preset-buttons">Example</label>
+          <select id="preset-buttons" class="modern-select" aria-label="Load example scenario">
+            <option value="">Custom</option>
+          </select>
+          <span class="select-chevron" aria-hidden="true"></span>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <div class="settings-anchor">
+          <button
+            id="settings-toggle"
+            class="btn btn-subtle"
+            type="button"
+            aria-expanded="false"
+            aria-controls="settings-popover"
+          >
+            Settings
+          </button>
+          <div id="settings-popover" class="settings-popover" role="dialog" aria-label="Analysis settings" hidden>
+            <label class="setting-row setting-check" title="Treat syntax warnings (unclosed brackets, reversed ranges, dangling escapes) as parse errors">
+              <span class="setting-copy">
+                <span class="setting-title">Strict parsing</span>
+                <span class="setting-desc">Fail on syntax warnings</span>
+              </span>
+              <input id="strict-toggle" type="checkbox">
+            </label>
+
+            <label class="setting-row" for="limit-input">
+              <span class="setting-copy">
+                <span class="setting-title">Witness limit</span>
+                <span class="setting-desc">Max paths per direction</span>
+              </span>
+              <input id="limit-input" class="setting-input" type="number" min="1" max="50" value="5">
+            </label>
+
+            <label class="setting-row" for="max-states-input">
+              <span class="setting-copy">
+                <span class="setting-title">State budget</span>
+                <span class="setting-desc">Max DFA states per compile</span>
+              </span>
+              <input id="max-states-input" class="setting-input" type="number" min="1" max="500000" step="1000" value="100000">
+            </label>
+          </div>
+        </div>
+
+        <button id="theme-toggle" class="btn btn-subtle" type="button" aria-label="Toggle color theme" title="Toggle light or dark theme">
+          Dark
+        </button>
+
+        <button id="run-all-btn" class="btn btn-primary" type="button" title="Run analysis (Ctrl/Cmd + Enter)">
+          Analyze
+        </button>
+      </div>
+    </header>
+
+    <div id="example-hint-bar" class="example-note" hidden>
+      <p id="preset-description" class="example-note-text"></p>
+    </div>
+
+    <section id="error-banner" class="error-surface" role="alert" hidden>
+      <div class="error-copy">
+        <span id="error-code" class="error-code">error</span>
+        <span id="error-message" class="error-message"></span>
+      </div>
+      <button id="error-dismiss" class="btn btn-ghost btn-sm" type="button" aria-label="Dismiss error">Dismiss</button>
+    </section>
+
+    <main class="stack">
+      <section class="surface editors-surface" aria-label="Rule editors">
+        <div id="left-drop-zone" class="editor-pane" data-side="left">
+          <div class="pane-header">
+            <div class="pane-header-left">
+              <span id="left-label" class="pane-title">Left</span>
+              <div class="select-wrap dialect-wrap">
+                <label class="sr-only" for="left-dialect">Left dialect</label>
+                <select id="left-dialect" class="modern-select mono-select">
+                  <option value="gitignore">gitignore</option>
+                  <option value="dockerignore">dockerignore</option>
+                  <option value="glob">glob</option>
+                </select>
+                <span class="select-chevron" aria-hidden="true"></span>
+              </div>
+            </div>
+            <div class="pane-header-right">
+              <input id="left-file-input" type="file" hidden>
+              <button id="left-load-btn" class="btn btn-ghost btn-sm" type="button" title="Load a local rule file or drop one onto the editor">Load</button>
+              <button id="left-clear-btn" class="btn btn-ghost btn-sm" type="button" title="Clear Left editor">Clear</button>
+              <button id="left-lint-pill" class="btn btn-ghost btn-sm lint-link" type="button" title="Open Linter tab">Idle</button>
+            </div>
+          </div>
+          <div class="editor-frame">
+            <div id="left-gutter" class="editor-gutter" aria-hidden="true"></div>
+            <textarea
+              id="left-editor"
+              class="rule-textarea"
+              spellcheck="false"
+              autocomplete="off"
+              autocorrect="off"
+              autocapitalize="off"
+              aria-label="Left rule file"
+              placeholder="Paste or drop rules here (e.g. .env, dist/, !dist/manifest.json)..."
+            ></textarea>
+          </div>
+        </div>
+
+        <button id="swap-btn" class="swap-center-btn" type="button" title="Swap Left and Right rules" aria-label="Swap Left and Right rules">
+          ⇄
+        </button>
+
+        <div id="right-drop-zone" class="editor-pane" data-side="right">
+          <div class="pane-header">
+            <div class="pane-header-left">
+              <span id="right-label" class="pane-title">Right</span>
+              <div class="select-wrap dialect-wrap">
+                <label class="sr-only" for="right-dialect">Right dialect</label>
+                <select id="right-dialect" class="modern-select mono-select">
+                  <option value="gitignore">gitignore</option>
+                  <option value="dockerignore">dockerignore</option>
+                  <option value="glob">glob</option>
+                </select>
+                <span class="select-chevron" aria-hidden="true"></span>
+              </div>
+            </div>
+            <div class="pane-header-right">
+              <input id="right-file-input" type="file" hidden>
+              <button id="right-load-btn" class="btn btn-ghost btn-sm" type="button" title="Load a local rule file or drop one onto the editor">Load</button>
+              <button id="right-clear-btn" class="btn btn-ghost btn-sm" type="button" title="Clear Right editor">Clear</button>
+              <button id="right-lint-pill" class="btn btn-ghost btn-sm lint-link" type="button" title="Open Linter tab">Idle</button>
+            </div>
+          </div>
+          <div class="editor-frame">
+            <div id="right-gutter" class="editor-gutter" aria-hidden="true"></div>
+            <textarea
+              id="right-editor"
+              class="rule-textarea"
+              spellcheck="false"
+              autocomplete="off"
+              autocorrect="off"
+              autocapitalize="off"
+              aria-label="Right rule file"
+              placeholder="Paste or drop rules here (e.g. .env, dist/, !dist/manifest.json)..."
+            ></textarea>
+          </div>
+        </div>
+      </section>
+
+      <section class="surface proof-surface" aria-label="Equivalence verdict">
+        <div class="proof-top">
+          <div class="proof-main">
+            <span id="verdict-badge" class="verdict-title verdict-neutral">Ready</span>
+            <span id="verdict-summary" class="verdict-summary">Paste rules, drop a file, or pick an example to compare.</span>
+          </div>
+          <span id="diff-stats" class="telemetry"></span>
+        </div>
+
+        <div id="witness-container" class="witness-block" hidden>
+          <div id="only-left-row" class="witness-row" hidden>
+            <span class="witness-dir" title="Excluded by Left, included by Right">Only Left excludes</span>
+            <div id="only-left-list" class="witness-list"></div>
+          </div>
+          <div id="only-right-row" class="witness-row" hidden>
+            <span class="witness-dir" title="Excluded by Right, included by Left">Only Right excludes</span>
+            <div id="only-right-list" class="witness-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="surface inspector-surface" aria-label="Inspector">
+        <div class="inspector-header">
+          <div class="tab-group" role="tablist" aria-label="Inspector views">
+            <button
+              id="tab-btn-explain"
+              class="tab-btn is-active"
+              type="button"
+              role="tab"
+              data-inspector-tab="explain"
+              aria-selected="true"
+              aria-controls="explain-section"
+            >
+              Explain path
+            </button>
+
+            <button
+              id="tab-btn-automaton"
+              class="tab-btn"
+              type="button"
+              role="tab"
+              data-inspector-tab="automaton"
+              aria-selected="false"
+              aria-controls="graph-section"
+            >
+              Automaton <span id="automaton-tab-count" class="tab-count">(0)</span>
+            </button>
+
+            <button
+              id="tab-btn-linter"
+              class="tab-btn"
+              type="button"
+              role="tab"
+              data-inspector-tab="linter"
+              aria-selected="false"
+              aria-controls="lint-section"
+            >
+              Linter <span id="linter-tab-count" class="tab-count">(0)</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="explain-section" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-explain">
+          <div class="subbar">
+            <form id="explain-form" class="path-form">
+              <label class="field-label" for="explain-path-input">Path</label>
+              <input
+                id="explain-path-input"
+                class="path-input"
+                type="text"
+                spellcheck="false"
+                autocomplete="off"
+                placeholder="a/.env or dist/manifest.json"
+              >
+              <button id="explain-submit-btn" class="btn btn-subtle btn-sm" type="submit">Explain</button>
+            </form>
+
+            <div id="explain-active-bar" class="path-verdict" hidden>
+              <code id="explain-active-path" class="inline-code"></code>
+              <span id="explain-agreement-badge" class="path-agreement"></span>
+            </div>
+          </div>
+
+          <div class="two-col">
+            <div class="col-pane">
+              <div class="col-head">
+                <span class="col-head-title">Left <span class="sep-dot">/</span> <span id="explain-left-dialect" class="mono-dim">gitignore</span></span>
+                <span id="explain-left-verdict" class="verdict-word">None</span>
+              </div>
+              <div id="explain-left-body" class="col-body"></div>
+            </div>
+
+            <div class="col-pane">
+              <div class="col-head">
+                <span class="col-head-title">Right <span class="sep-dot">/</span> <span id="explain-right-dialect" class="mono-dim">dockerignore</span></span>
+                <span id="explain-right-verdict" class="verdict-word">None</span>
+              </div>
+              <div id="explain-right-body" class="col-body"></div>
+            </div>
+          </div>
+        </div>
+
+        <div id="graph-section" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-automaton" hidden>
+          <div class="subbar graph-bar">
+            <div id="graph-tabs" class="seg-control" role="tablist" aria-label="Automaton source">
+              <button class="seg-btn is-active" data-view="only_left" type="button" role="tab" aria-selected="true">
+                Only Left <span id="tab-count-only_left" class="seg-num">0</span>
+              </button>
+              <button class="seg-btn" data-view="only_right" type="button" role="tab" aria-selected="false">
+                Only Right <span id="tab-count-only_right" class="seg-num">0</span>
+              </button>
+              <button class="seg-btn" data-view="left_dfa" type="button" role="tab" aria-selected="false">
+                Left DFA
+              </button>
+              <button class="seg-btn" data-view="right_dfa" type="button" role="tab" aria-selected="false">
+                Right DFA
+              </button>
+            </div>
+
+            <div class="graph-actions">
+              <div id="graph-mode-tabs" class="seg-control" role="group" aria-label="Graph label density">
+                <button class="seg-btn is-active" data-mode="witness_focus" type="button" title="Highlight witness path and dim background edges until hovered">
+                  Witness focus
+                </button>
+                <button class="seg-btn" data-mode="witness_only" type="button" title="Show only the start-to-accept witness chain">
+                  Witness only
+                </button>
+                <button class="seg-btn" data-mode="full_labels" type="button" title="Show all transitions and labels">
+                  All labels
+                </button>
+              </div>
+
+              <div class="zoom-row">
+                <button id="zoom-out-btn" class="btn btn-ghost btn-sm" type="button" title="Zoom out" aria-label="Zoom out">-</button>
+                <button id="zoom-fit-btn" class="btn btn-ghost btn-sm" type="button" title="Fit graph">Fit</button>
+                <button id="zoom-in-btn" class="btn btn-ghost btn-sm" type="button" title="Zoom in" aria-label="Zoom in">+</button>
+                <button id="graph-expand-btn" class="btn btn-ghost btn-sm" type="button" title="Toggle taller viewport">Taller</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="graph-info-banner" class="notice-row" hidden></div>
+
+          <div id="graph-stage" class="graph-stage">
+            <div id="graph-empty" class="graph-empty" hidden></div>
+            <svg id="dfa-svg" class="dfa-svg" role="img" aria-label="Compiled DFA state transition diagram"></svg>
+          </div>
+
+          <div class="graph-status">
+            <span id="graph-meta" class="mono-dim"></span>
+            <span id="graph-inspect" class="mono-dim">Hover or click any state or transition for details. Drag to pan, scroll to zoom.</span>
+          </div>
+        </div>
+
+        <div id="lint-section" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-linter" hidden>
+          <div class="two-col">
+            <div class="col-pane">
+              <div class="col-head">
+                <span class="col-head-title">Left <span class="sep-dot">/</span> <span id="lint-left-dialect" class="mono-dim">gitignore</span></span>
+                <span id="lint-left-summary" class="mono-dim"></span>
+              </div>
+              <div id="lint-left-list" class="col-body"></div>
+            </div>
+
+            <div class="col-pane">
+              <div class="col-head">
+                <span class="col-head-title">Right <span class="sep-dot">/</span> <span id="lint-right-dialect" class="mono-dim">dockerignore</span></span>
+                <span id="lint-right-summary" class="mono-dim"></span>
+              </div>
+              <div id="lint-right-list" class="col-body"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

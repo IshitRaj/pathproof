@@ -124,7 +124,7 @@ fn post_json(addr: SocketAddr, path: &str, payload: &Value) -> HttpResponse {
 }
 
 #[test]
-fn serves_placeholder_root_health_and_presets_with_initial_workspace() {
+fn serves_embedded_workbench_assets_health_and_presets_with_initial_workspace() {
     let initial = InitialWorkspace {
         left: ".env\n".to_owned(),
         right: ".env\n".to_owned(),
@@ -137,11 +137,76 @@ fn serves_placeholder_root_health_and_presets_with_initial_workspace() {
 
     let root = http_request(srv.addr, "GET", "/", b"");
     assert_eq!(root.status, 200);
-    assert!(
-        root.header("content-type")
-            .is_some_and(|v| v.contains("text/html"))
+    assert_eq!(
+        root.header("content-type"),
+        Some("text/html; charset=utf-8")
     );
+    assert_eq!(root.header("cache-control"), Some("no-store"));
+    assert_eq!(root.header("x-content-type-options"), Some("nosniff"));
     assert!(root.body.contains("pathproof"));
+    assert!(root.body.contains("href=\"/styles.css\""));
+    assert!(root.body.contains("src=\"/app.js\""));
+    assert!(root.body.contains("id=\"dfa-svg\""));
+    assert!(root.body.contains("id=\"preset-buttons\""));
+    assert!(root.body.contains("id=\"explain-form\""));
+    assert!(root.body.contains("id=\"lint-section\""));
+
+    let css = http_request(srv.addr, "GET", "/styles.css", b"");
+    assert_eq!(css.status, 200);
+    assert_eq!(css.header("content-type"), Some("text/css; charset=utf-8"));
+    assert!(css.body.contains("--font-mono"));
+    assert!(css.body.contains(".dfa-svg"));
+
+    let js = http_request(srv.addr, "GET", "/app.js", b"");
+    assert_eq!(js.status, 200);
+    assert_eq!(
+        js.header("content-type"),
+        Some("application/javascript; charset=utf-8")
+    );
+    assert!(js.body.contains("/api/presets"));
+    assert!(js.body.contains("/api/diff"));
+    assert!(js.body.contains("/api/lint"));
+    assert!(js.body.contains("/api/explain"));
+    assert!(js.body.contains("/api/graph"));
+
+    // Strictly 100% offline: no external http(s) asset/CDN URLs anywhere in served frontend code.
+    for (route, body) in [
+        ("/", &root.body),
+        ("/styles.css", &css.body),
+        ("/app.js", &js.body),
+    ] {
+        let lower = body.to_ascii_lowercase();
+        assert!(
+            !lower.contains("http://") && !lower.contains("https://"),
+            "served asset {route} must not contain external http(s) URLs"
+        );
+    }
+    assert!(
+        !js.body.contains("innerHTML"),
+        "served app.js must not use innerHTML"
+    );
+    assert!(
+        !js.body.contains(".trim()"),
+        "served app.js must preserve leading/trailing whitespace in tested paths"
+    );
+    for helper in [
+        "clearDiffOutput(",
+        "clearExplainOutput(",
+        "clearLintOutput(",
+        "clearGraphOutput(",
+    ] {
+        assert!(
+            js.body.contains(helper),
+            "served app.js must clear stale outputs on API error via {helper}"
+        );
+    }
+
+    // Embedded static routes reject non-GET methods with 405 + Allow: GET.
+    for route in ["/", "/styles.css", "/app.js"] {
+        let resp = http_request(srv.addr, "POST", route, b"{}");
+        assert_eq!(resp.status, 405, "expected 405 for POST {route}");
+        assert_eq!(resp.header("allow"), Some("GET"));
+    }
 
     let health = http_request(srv.addr, "GET", "/api/health", b"");
     assert_eq!(health.status, 200);
